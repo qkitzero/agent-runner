@@ -19,7 +19,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION}
 
 COPY --chown=agent:agent runner/claude/ /home/agent/.claude/
 COPY --chown=agent:agent tasks/ /app/tasks/
-COPY --chown=agent:agent --chmod=755 runner/entrypoint.sh /app/entrypoint.sh
+COPY --chown=agent:agent runner/entrypoint.sh /app/entrypoint.sh
 
 WORKDIR /workspace
 ENTRYPOINT ["/app/entrypoint.sh"]
