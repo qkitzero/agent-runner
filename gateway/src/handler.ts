@@ -16,6 +16,7 @@ export type GatewayResponse = {
 export type Deps = {
   runJob(env: Record<string, string>): Promise<void>;
   postMessage(channel: string, threadTs: string, text: string): Promise<void>;
+  addReaction(channel: string, timestamp: string, name: string): Promise<void>;
   now(): number;
   log(message: string): void;
 };
@@ -37,6 +38,7 @@ type SlackPayload = {
 };
 
 const OK: GatewayResponse = { status: 200, body: "" };
+const ACCEPTED_REACTION = "eyes";
 
 export function createHandler(config: Config, deps: Deps) {
   async function reply(channel: string, threadTs: string, text: string): Promise<void> {
@@ -77,7 +79,12 @@ export function createHandler(config: Config, deps: Deps) {
       return;
     }
 
-    await reply(channel, threadTs, `受け付けました（\`${task}\`）。`);
+    try {
+      await deps.addReaction(channel, ts, ACCEPTED_REACTION);
+    } catch (error) {
+      deps.log(String(error));
+      await reply(channel, threadTs, `受け付けました（\`${task}\`）。`);
+    }
   }
 
   return async function handle(request: GatewayRequest): Promise<GatewayResponse> {

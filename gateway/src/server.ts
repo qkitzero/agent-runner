@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { loadConfig } from "./config.ts";
 import { createHandler } from "./handler.ts";
 import { runJob } from "./job.ts";
-import { postMessage } from "./slack.ts";
+import { addReaction, postMessage } from "./slack.ts";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -16,6 +16,7 @@ const config = loadConfig(process.env, taskNames);
 const handle = createHandler(config, {
   runJob: (env) => runJob(config, env),
   postMessage: (channel, threadTs, text) => postMessage(config.botToken, channel, threadTs, text),
+  addReaction: (channel, timestamp, name) => addReaction(config.botToken, channel, timestamp, name),
   now: () => Math.floor(Date.now() / 1000),
   log: (message) => console.error(message),
 });

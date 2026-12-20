@@ -19,9 +19,10 @@ const config: Config = {
   port: 8080,
 };
 
-function setup(options: { runJobFails?: boolean } = {}) {
+function setup(options: { runJobFails?: boolean; addReactionFails?: boolean } = {}) {
   const runs: Record<string, string>[] = [];
   const messages: { channel: string; threadTs: string; text: string }[] = [];
+  const reactions: { channel: string; timestamp: string; name: string }[] = [];
 
   const handle = createHandler(config, {
     runJob: async (env) => {
@@ -33,11 +34,17 @@ function setup(options: { runJobFails?: boolean } = {}) {
     postMessage: async (channel, threadTs, text) => {
       messages.push({ channel, threadTs, text });
     },
+    addReaction: async (channel, timestamp, name) => {
+      if (options.addReactionFails) {
+        throw new Error("failed");
+      }
+      reactions.push({ channel, timestamp, name });
+    },
     now: () => NOW,
     log: () => {},
   });
 
-  return { handle, runs, messages };
+  return { handle, runs, messages, reactions };
 }
 
 function signed(payload: unknown, overrides: Partial<GatewayRequest> = {}): GatewayRequest {
@@ -72,8 +79,8 @@ function mention(event: Record<string, unknown> = {}) {
   };
 }
 
-test("runs the named task and replies in the thread", async () => {
-  const { handle, runs, messages } = setup();
+test("runs the named task and reacts to the mention", async () => {
+  const { handle, runs, messages, reactions } = setup();
 
   const response = await handle(signed(mention()));
 
@@ -81,8 +88,27 @@ test("runs the named task and replies in the thread", async () => {
   assert.deepEqual(runs, [
     { TASK: "hello", INPUT: "world", SLACK_CHANNEL: "C1", SLACK_THREAD_TS: "100.1" },
   ]);
+  assert.deepEqual(reactions, [{ channel: "C1", timestamp: "100.1", name: "eyes" }]);
+  assert.equal(messages.length, 0);
+});
+
+test("reacts to the mention itself inside a thread", async () => {
+  const { handle, reactions } = setup();
+
+  await handle(signed(mention({ ts: "120.7", thread_ts: "90.5" })));
+
+  assert.deepEqual(reactions, [{ channel: "C1", timestamp: "120.7", name: "eyes" }]);
+});
+
+test("replies in the thread when the reaction fails", async () => {
+  const { handle, runs, messages } = setup({ addReactionFails: true });
+
+  await handle(signed(mention()));
+
+  assert.equal(runs.length, 1);
   assert.equal(messages.length, 1);
   assert.equal(messages[0]?.threadTs, "100.1");
+  assert.match(messages[0]?.text ?? "", /受け付けました/);
 });
 
 test("uses the default task when the first word is not a task", async () => {
@@ -148,13 +174,15 @@ test("rejects an old timestamp", async () => {
 });
 
 test("does not run for a user who is not allowed", async () => {
-  const { handle, runs, messages } = setup();
+  const { handle, runs, messages, reactions } = setup();
 
   const response = await handle(signed(mention({ user: "U_OTHER" })));
 
   assert.equal(response.status, 200);
   assert.equal(runs.length, 0);
+  assert.equal(reactions.length, 0);
   assert.equal(messages.length, 1);
+  assert.match(messages[0]?.text ?? "", /許可されていません/);
 });
 
 test("ignores retries", async () => {
@@ -186,11 +214,12 @@ test("answers the url verification challenge", async () => {
 });
 
 test("reports a failure to start the job", async () => {
-  const { handle, messages } = setup({ runJobFails: true });
+  const { handle, messages, reactions } = setup({ runJobFails: true });
 
   const response = await handle(signed(mention()));
 
   assert.equal(response.status, 200);
+  assert.equal(reactions.length, 0);
   assert.equal(messages.length, 1);
   assert.match(messages[0]?.text ?? "", /失敗/);
 });
