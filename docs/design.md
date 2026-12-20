@@ -32,13 +32,23 @@ Cloud Run ジョブは HTTP を受けられないので、Webhook は gateway �
 
 ### gateway（Cloud Run サービス）
 
-Webhook を受けて runner を起動するだけのサービス。TypeScript で書く。
+Webhook を受けて runner を起動するだけのサービス。TypeScript で書き、実行時の依存パッケージは持たない。
+
+Slack の Events API（`app_mention`）を `POST /slack/events` で受ける。
 
 1. 署名を検証する
-2. 許可したチャンネル・ユーザーからの依頼かを確認する
-3. Slack の再送（`x-slack-retry-num` ヘッダー付き）は無視する
-4. `jobs.run` を、実行ごとの上書き（`overrides.containerOverrides[].env`）付きで呼ぶ
-5. HTTP 200 を返す
+2. Slack の再送（`x-slack-retry-num` ヘッダー付き）は無視する
+3. 許可したユーザー（`SLACK_ALLOWED_USERS`）からの依頼かを確認する
+4. メンションの本文からタスクと依頼文を決める
+5. `jobs.run` を、実行ごとの上書き（`overrides.containerOverrides[].env`）付きで呼ぶ
+6. スレッドに受け付けたことを返信し、HTTP 200 を返す
+
+メンションの最初の単語が `tasks/` 内のタスク名ならそのタスクを、そうでなければ既定のタスク（`DEFAULT_TASK`）を実行する。
+
+```
+@bot research Cloud Run の料金    → research を実行
+@bot Cloud Run の料金             → 既定のタスクを実行
+```
 
 - Slack は 3 秒以内に 2xx を返さないと再送する。`jobs.run` はすぐ戻るので、応答の前に呼ぶ
 - 応答を返した後は CPU が割り当てられない。応答後に処理を続ける作りにはしない
@@ -102,9 +112,12 @@ Secret Manager の 1 つのシークレット（`agent-runner-env-file`、`.env`
 | 用途 | 持つ側 | 方式 |
 |---|---|---|
 | Claude | runner | `CLAUDE_CODE_OAUTH_TOKEN`（サブスクリプション）または `ANTHROPIC_API_KEY`（従量課金）。両方あると API キーが使われる |
-| Slack の署名検証 | gateway | signing secret |
-| Slack への投稿 | runner | bot token（`chat:write`） |
+| Slack の署名検証 | gateway | `SLACK_SIGNING_SECRET` |
+| 依頼できるユーザー | gateway | `SLACK_ALLOWED_USERS`（Slack のユーザー ID。複数は `:` で区切る） |
+| Slack への投稿 | gateway / runner | `SLACK_BOT_TOKEN`（`chat:write`） |
 | GitHub の操作 | runner | GitHub App。実行のたびに短命のトークンを発行し、対象リポジトリだけに絞る |
+
+gateway と runner は同じシークレットを使うので、どちらも全部の値を環境変数として持つ。
 
 | サービスアカウント | 権限 |
 |---|---|
@@ -144,7 +157,9 @@ Claude Code はバージョンを固定して入れ、`DISABLE_AUTOUPDATER=1` �
 
 ```
 agent-runner/
-├── gateway/                 Webhook の受付（未実装）
+├── gateway/                 Webhook の受付
+│   ├── Dockerfile
+│   └── src/
 ├── runner/
 │   ├── Dockerfile           実行環境
 │   ├── entrypoint.sh        タスクの実行
@@ -156,10 +171,9 @@ agent-runner/
 
 ## 次のステップ
 
-1. Slack アプリを作り、結果が投稿されることを確認する
-2. Cloud Scheduler から定期実行する
-3. gateway を作り、Slack から起動して結果をスレッドに返す
-4. GitHub App を作り、開発タスク（PR 作成）を動かす
+1. Cloud Scheduler から定期実行する
+2. GitHub App を作り、開発タスク（PR 作成）を動かす
+3. GitHub Webhook を gateway で受ける
 
 ## 参考
 

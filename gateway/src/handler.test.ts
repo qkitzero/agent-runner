@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { test } from "node:test";
+import type { Config } from "./config.ts";
+import { createHandler, type GatewayRequest } from "./handler.ts";
+
+const NOW = 1_800_000_000;
+const SECRET = "test-secret";
+
+const config: Config = {
+  signingSecret: SECRET,
+  botToken: "xoxb-test",
+  allowedUsers: new Set(["U_ALLOWED"]),
+  projectId: "project",
+  region: "region",
+  jobName: "job",
+  tasks: new Set(["hello", "research"]),
+  defaultTask: "research",
+  port: 8080,
+};
+
+function setup(options: { runJobFails?: boolean } = {}) {
+  const runs: Record<string, string>[] = [];
+  const messages: { channel: string; threadTs: string; text: string }[] = [];
+
+  const handle = createHandler(config, {
+    runJob: async (env) => {
+      if (options.runJobFails) {
+        throw new Error("failed");
+      }
+      runs.push(env);
+    },
+    postMessage: async (channel, threadTs, text) => {
+      messages.push({ channel, threadTs, text });
+    },
+    now: () => NOW,
+    log: () => {},
+  });
+
+  return { handle, runs, messages };
+}
+
+function signed(payload: unknown, overrides: Partial<GatewayRequest> = {}): GatewayRequest {
+  const body = JSON.stringify(payload);
+  const timestamp = String(NOW);
+  const signature =
+    "v0=" + createHmac("sha256", SECRET).update(`v0:${timestamp}:${body}`).digest("hex");
+
+  return {
+    method: "POST",
+    path: "/slack/events",
+    headers: {
+      "x-slack-request-timestamp": timestamp,
+      "x-slack-signature": signature,
+    },
+    body,
+    ...overrides,
+  };
+}
+
+function mention(event: Record<string, unknown> = {}) {
+  return {
+    type: "event_callback",
+    event: {
+      type: "app_mention",
+      user: "U_ALLOWED",
+      text: "<@U_BOT> hello world",
+      channel: "C1",
+      ts: "100.1",
+      ...event,
+    },
+  };
+}
+
+test("runs the named task and replies in the thread", async () => {
+  const { handle, runs, messages } = setup();
+
+  const response = await handle(signed(mention()));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(runs, [
+    { TASK: "hello", INPUT: "world", SLACK_CHANNEL: "C1", SLACK_THREAD_TS: "100.1" },
+  ]);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0]?.threadTs, "100.1");
+});
+
+test("uses the default task when the first word is not a task", async () => {
+  const { handle, runs } = setup();
+
+  await handle(signed(mention({ text: "<@U_BOT> Cloud Run &amp; Jobs の料金" })));
+
+  assert.deepEqual(runs, [
+    {
+      TASK: "research",
+      INPUT: "Cloud Run & Jobs の料金",
+      SLACK_CHANNEL: "C1",
+      SLACK_THREAD_TS: "100.1",
+    },
+  ]);
+});
+
+test("replies in the existing thread", async () => {
+  const { handle, runs } = setup();
+
+  await handle(signed(mention({ thread_ts: "90.5" })));
+
+  assert.equal(runs[0]?.["SLACK_THREAD_TS"], "90.5");
+});
+
+test("rejects an invalid signature", async () => {
+  const { handle, runs } = setup();
+  const request = signed(mention());
+  request.headers["x-slack-signature"] = "v0=" + "0".repeat(64);
+
+  const response = await handle(request);
+
+  assert.equal(response.status, 401);
+  assert.equal(runs.length, 0);
+});
+
+test("rejects a body that does not match the signature", async () => {
+  const { handle, runs } = setup();
+  const request = signed(mention());
+  request.body = JSON.stringify(mention({ user: "U_ALLOWED", text: "<@U_BOT> hello tampered" }));
+
+  const response = await handle(request);
+
+  assert.equal(response.status, 401);
+  assert.equal(runs.length, 0);
+});
+
+test("rejects an old timestamp", async () => {
+  const { handle, runs } = setup();
+  const body = JSON.stringify(mention());
+  const timestamp = String(NOW - 301);
+  const signature =
+    "v0=" + createHmac("sha256", SECRET).update(`v0:${timestamp}:${body}`).digest("hex");
+
+  const response = await handle(
+    signed(mention(), {
+      headers: { "x-slack-request-timestamp": timestamp, "x-slack-signature": signature },
+    }),
+  );
+
+  assert.equal(response.status, 401);
+  assert.equal(runs.length, 0);
+});
+
+test("does not run for a user who is not allowed", async () => {
+  const { handle, runs, messages } = setup();
+
+  const response = await handle(signed(mention({ user: "U_OTHER" })));
+
+  assert.equal(response.status, 200);
+  assert.equal(runs.length, 0);
+  assert.equal(messages.length, 1);
+});
+
+test("ignores retries", async () => {
+  const { handle, runs } = setup();
+  const request = signed(mention());
+  request.headers["x-slack-retry-num"] = "1";
+
+  const response = await handle(request);
+
+  assert.equal(response.status, 200);
+  assert.equal(runs.length, 0);
+});
+
+test("ignores bot messages and other events", async () => {
+  const { handle, runs } = setup();
+
+  await handle(signed(mention({ bot_id: "B1" })));
+  await handle(signed({ type: "event_callback", event: { type: "message", user: "U_ALLOWED" } }));
+
+  assert.equal(runs.length, 0);
+});
+
+test("answers the url verification challenge", async () => {
+  const { handle } = setup();
+
+  const response = await handle(signed({ type: "url_verification", challenge: "abc" }));
+
+  assert.deepEqual(response, { status: 200, body: "abc" });
+});
+
+test("reports a failure to start the job", async () => {
+  const { handle, messages } = setup({ runJobFails: true });
+
+  const response = await handle(signed(mention()));
+
+  assert.equal(response.status, 200);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0]?.text ?? "", /失敗/);
+});
+
+test("returns 404 for other paths", async () => {
+  const { handle } = setup();
+
+  const response = await handle(signed(mention(), { path: "/" }));
+
+  assert.equal(response.status, 404);
+});

@@ -41,8 +41,55 @@ steps:
           --cpu=1 \
           --set-env-vars=TASK=hello,$$(cat .env | xargs | sed 's/ /,/g')
 
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - us-central1-docker.pkg.dev/$PROJECT_ID/agent-runner-gateway/agent-runner-gateway:$COMMIT_SHA
+      - -f
+      - ./gateway/Dockerfile
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - us-central1-docker.pkg.dev/$PROJECT_ID/agent-runner-gateway/agent-runner-gateway:$COMMIT_SHA
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        gcloud artifacts repositories set-cleanup-policies agent-runner-gateway \
+          --project=$PROJECT_ID \
+          --location=us-central1 \
+          --policy=cleanup-policy.json \
+          --no-dry-run
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        gcloud secrets versions access latest --secret=agent-runner-env-file > .env
+        gcloud run deploy agent-runner-gateway \
+          --image=us-central1-docker.pkg.dev/$PROJECT_ID/agent-runner-gateway/agent-runner-gateway:$COMMIT_SHA \
+          --region=us-central1 \
+          --platform=managed \
+          --service-account=agent-runner-gateway@$PROJECT_ID.iam.gserviceaccount.com \
+          --min-instances=0 \
+          --max-instances=1 \
+          --memory=256Mi \
+          --cpu=1 \
+          --concurrency=80 \
+          --timeout=30 \
+          --ingress=all \
+          --allow-unauthenticated \
+          --set-env-vars=JOB_PROJECT=$PROJECT_ID,JOB_REGION=us-central1,JOB_NAME=agent-runner,DEFAULT_TASK=research,$$(cat .env | xargs | sed 's/ /,/g')
+
 images:
   - us-central1-docker.pkg.dev/$PROJECT_ID/agent-runner/agent-runner:$COMMIT_SHA
+  - us-central1-docker.pkg.dev/$PROJECT_ID/agent-runner-gateway/agent-runner-gateway:$COMMIT_SHA
 
 options:
   logging: CLOUD_LOGGING_ONLY

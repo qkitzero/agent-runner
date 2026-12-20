@@ -4,3 +4,5 @@
 docs
 cloudbuild.yaml
 cleanup-policy.json
+gateway/node_modules
+gateway/dist
