@@ -47,24 +47,37 @@ export function parseMention(text: string, tasks: Set<string>, defaultTask: stri
   return { task: defaultTask, input: cleaned };
 }
 
-export async function postMessage(
-  token: string,
-  channel: string,
-  threadTs: string,
-  text: string,
-): Promise<void> {
-  const response = await fetch("https://slack.com/api/chat.postMessage", {
+async function call(token: string, method: string, body: unknown): Promise<void> {
+  const response = await fetch(`https://slack.com/api/${method}`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${token}`,
       "content-type": "application/json; charset=utf-8",
     },
-    body: JSON.stringify({ channel, thread_ts: threadTs, text }),
+    body: JSON.stringify(body),
   });
 
   const result = (await response.json()) as { ok?: boolean; error?: string };
 
   if (!result.ok) {
-    throw new Error(`slack: ${result.error ?? response.status}`);
+    throw new Error(`slack ${method}: ${result.error ?? response.status}`);
   }
+}
+
+export function postMessage(
+  token: string,
+  channel: string,
+  threadTs: string,
+  text: string,
+): Promise<void> {
+  return call(token, "chat.postMessage", { channel, thread_ts: threadTs, text });
+}
+
+export function addReaction(
+  token: string,
+  channel: string,
+  timestamp: string,
+  name: string,
+): Promise<void> {
+  return call(token, "reactions.add", { channel, timestamp, name });
 }

@@ -41,7 +41,9 @@ Slack の Events API（`app_mention`）を `POST /slack/events` で受ける。
 3. 許可したユーザー（`SLACK_ALLOWED_USERS`）からの依頼かを確認する
 4. メンションの本文からタスクと依頼文を決める
 5. `jobs.run` を、実行ごとの上書き（`overrides.containerOverrides[].env`）付きで呼ぶ
-6. スレッドに受け付けたことを返信し、HTTP 200 を返す
+6. 依頼のメッセージに 👀 のリアクションを付け、HTTP 200 を返す
+
+許可していないユーザーからの依頼と、起動の失敗は、スレッドに文章で返信する。
 
 メンションの最初の単語が `tasks/` 内のタスク名ならそのタスクを、そうでなければ既定のタスク（`DEFAULT_TASK`）を実行する。
 
@@ -114,7 +116,7 @@ Secret Manager の 1 つのシークレット（`agent-runner-env-file`、`.env`
 | Claude | runner | `CLAUDE_CODE_OAUTH_TOKEN`（サブスクリプション）または `ANTHROPIC_API_KEY`（従量課金）。両方あると API キーが使われる |
 | Slack の署名検証 | gateway | `SLACK_SIGNING_SECRET` |
 | 依頼できるユーザー | gateway | `SLACK_ALLOWED_USERS`（Slack のユーザー ID。複数は `:` で区切る） |
-| Slack への投稿 | gateway / runner | `SLACK_BOT_TOKEN`（`chat:write`） |
+| Slack への投稿 | gateway / runner | `SLACK_BOT_TOKEN`（`chat:write`、`reactions:write`） |
 | GitHub の操作 | runner | GitHub App。実行のたびに短命のトークンを発行し、対象リポジトリだけに絞る |
 
 gateway と runner は同じシークレットを使うので、どちらも全部の値を環境変数として持つ。
