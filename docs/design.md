@@ -49,18 +49,31 @@ Claude Code を入れた Docker イメージ。入力は環境変数で受け取
 
 | 変数 | 内容 |
 |---|---|
-| `TASK` | `tasks/` 内のタスク名 |
+| `TASK` | `tasks/` 内のタスクのディレクトリ名 |
 | `INPUT` | 依頼文（任意） |
 | `REPO` | 作業対象の GitHub リポジトリ（任意） |
-| `SLACK_CHANNEL` / `SLACK_THREAD_TS` | 結果の返信先（任意） |
+| `SLACK_CHANNEL` / `SLACK_THREAD_TS` | 結果の投稿先（任意） |
+| `MAX_TURNS` / `MAX_BUDGET_USD` | 1 回の実行の上限（任意。既定は 20 ターン、$1） |
 
 エントリーポイントの流れ：
 
 1. `REPO` があれば `git clone --depth 1` する
-2. `tasks/$TASK.md` と `INPUT` からプロンプトを組み立てる
-3. `claude -p` を `--output-format json`、`--max-turns`、`--max-budget-usd` 付きで実行する
-4. 結果の JSON を出力する。`is_error` が `false` でなければ 0 以外で終了する
-5. 結果を Slack スレッドに投稿する
+2. `tasks/$TASK/prompt.md` と `INPUT` からプロンプトを組み立てる
+3. `claude -p` を `--output-format json`、`--max-turns`、`--max-budget-usd` 付きで実行する。`tasks/$TASK/settings.json` があれば `--settings` で渡す
+4. 結果の JSON を出力する
+5. `SLACK_BOT_TOKEN` と `SLACK_CHANNEL` があれば、結果（失敗時は失敗の通知）を Slack に投稿する
+6. `is_error` が `false` でなければ 0 以外で終了する
+
+### タスク
+
+タスクは `tasks/` 内のディレクトリ 1 つ。
+
+| ファイル | 内容 |
+|---|---|
+| `prompt.md` | エージェントへの指示 |
+| `settings.json` | Claude Code の設定（任意）。権限やモデルをタスクごとに変える |
+
+`settings.json` の許可リストは、共通の設定（`runner/claude/settings.json`）に追加される。
 
 ### 権限モード
 
@@ -68,8 +81,8 @@ Claude Code を入れた Docker イメージ。入力は環境変数で受け取
 
 | タスクの種類 | 設定 |
 |---|---|
-| 調査・レポート、定期作業 | `dontAsk` と許可リスト。リストにない操作は拒否される |
-| リポジトリでの開発 | `bypassPermissions`。任意のコマンドを実行できる |
+| 調査・レポート、定期作業 | `dontAsk`（共通の設定の既定）と許可リスト。リストにない操作は拒否される。`date` のような読み取りだけのコマンドは、リストになくても実行される |
+| リポジトリでの開発 | タスクの `settings.json` で `bypassPermissions` にする。任意のコマンドを実行できる |
 
 `bypassPermissions` は root では実行を拒否されるので、イメージは非 root ユーザーで動かす。このモードで被害の範囲を決めるのは、コンテナに渡した認証情報とネットワークになる。
 
@@ -143,11 +156,10 @@ agent-runner/
 
 ## 次のステップ
 
-1. Cloud Run ジョブとしてデプロイし、手動で実行する
-2. 最初の実用タスクを `tasks/` に置く
-3. Cloud Scheduler から定期実行する
-4. gateway を作り、Slack から起動して結果をスレッドに返す
-5. GitHub App を作り、開発タスク（PR 作成）を動かす
+1. Slack アプリを作り、結果が投稿されることを確認する
+2. Cloud Scheduler から定期実行する
+3. gateway を作り、Slack から起動して結果をスレッドに返す
+4. GitHub App を作り、開発タスク（PR 作成）を動かす
 
 ## 参考
 
