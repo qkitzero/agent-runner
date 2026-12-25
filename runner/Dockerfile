@@ -13,6 +13,7 @@ RUN useradd --create-home --shell /bin/bash agent \
 USER agent
 ENV HOME=/home/agent
 ENV PATH=/home/agent/.local/bin:$PATH
+ENV LANG=C.UTF-8
 ENV DISABLE_AUTOUPDATER=1
 
 RUN curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION}
