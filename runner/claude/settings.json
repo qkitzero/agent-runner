@@ -1,6 +1,7 @@
 {
   "permissions": {
     "defaultMode": "dontAsk",
-    "allow": ["Read", "Glob", "Grep"]
+    "allow": ["Read", "Glob", "Grep"],
+    "deny": ["Bash", "Read(//proc/**)"]
   }
 }
