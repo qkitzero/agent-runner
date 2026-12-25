@@ -6,7 +6,7 @@ AI エージェントにタスクを自動で実行させる基盤。トリガ�
 
 ## 要件
 
-- Slack・cron・GitHub イベント・手動のいずれからでも起動できる
+- Slack・GitHub イベント・手動のいずれからでも起動できる
 - 実行環境（パッケージ、ツール、CPU・メモリ、ネットワーク）を自由に変えられる
 - タスクを後から足しやすい
 - Slack は 1 回完結（依頼すると、結果がスレッドに 1 回返る）
@@ -23,8 +23,7 @@ AI エージェントにタスクを自動で実行させる基盤。トリガ�
 ## 全体構成
 
 ```
-Slack / GitHub Webhook → gateway（Cloud Run サービス）─┐
-Cloud Scheduler ───────────────────────────────────────┼→ runner（Cloud Run ジョブ）→ Slack スレッド / PR
+Slack / GitHub Webhook → gateway（Cloud Run サービス）─┬→ runner（Cloud Run ジョブ）→ Slack スレッド / PR
 手動（gcloud run jobs execute）────────────────────────┘
 ```
 
@@ -39,17 +38,21 @@ Slack の Events API（`app_mention`）を `POST /slack/events` で受ける。
 1. 署名を検証する
 2. Slack の再送（`x-slack-retry-num` ヘッダー付き）は無視する
 3. 許可したユーザー（`SLACK_ALLOWED_USERS`）からの依頼かを確認する
-4. メンションの本文からタスクと依頼文を決める
-5. `jobs.run` を、実行ごとの上書き（`overrides.containerOverrides[].env`）付きで呼ぶ
-6. 依頼のメッセージに 👀 のリアクションを付け、HTTP 200 を返す
+4. メンションの本文からタスク、リポジトリ、イシュー番号、依頼文を決める
+5. リポジトリの指定があれば、GitHub App のトークンを発行する
+6. `jobs.run` を、実行ごとの上書き（`overrides.containerOverrides[].env`）付きで呼ぶ
+7. 依頼のメッセージに 👀 のリアクションを付け、HTTP 200 を返す
 
 許可していないユーザーからの依頼と、起動の失敗は、スレッドに文章で返信する。
 
-メンションの最初の単語が `tasks/` 内のタスク名ならそのタスクを、そうでなければ既定のタスク（`DEFAULT_TASK`）を実行する。
+メンションの最初の単語が `tasks/` 内のタスク名ならそのタスクを、そうでなければ既定のタスク（`DEFAULT_TASK`）を実行する。その次の単語が `owner/repo` か GitHub の URL なら、作業対象のリポジトリとして扱う。イシュー番号は、URL か直後の `#番号` から読み取る。
 
 ```
-@bot research Cloud Run の料金    → research を実行
-@bot Cloud Run の料金             → 既定のタスクを実行
+@bot research Cloud Run の料金                        → research を実行
+@bot Cloud Run の料金                                 → 既定のタスクを実行
+@bot dev owner/repo #12                               → owner/repo のイシュー 12 を dev で実行
+@bot dev https://github.com/owner/repo/issues/12      → 同上
+@bot dev owner/repo README に使い方を追加して         → イシューなしで dev を実行
 ```
 
 - Slack は 3 秒以内に 2xx を返さないと再送する。`jobs.run` はすぐ戻るので、応答の前に呼ぶ
@@ -63,18 +66,26 @@ Claude Code を入れた Docker イメージ。入力は環境変数で受け取
 |---|---|
 | `TASK` | `tasks/` 内のタスクのディレクトリ名 |
 | `INPUT` | 依頼文（任意） |
-| `REPO` | 作業対象の GitHub リポジトリ（任意） |
+| `REPO` | 作業対象の GitHub リポジトリ（任意。`owner/repo`） |
+| `ISSUE` | イシュー番号（任意） |
+| `GITHUB_TOKEN` | `REPO` 用の短命トークン（`REPO` があるときは必須） |
 | `SLACK_CHANNEL` / `SLACK_THREAD_TS` | 結果の投稿先（任意） |
-| `MAX_TURNS` / `MAX_BUDGET_USD` | 1 回の実行の上限（任意。既定は 20 ターン、$1） |
+| `MAX_TURNS` / `MAX_BUDGET_USD` | 1 回の実行の上限（任意。既定はタスクの `task.json`、なければ 20 ターン、$1） |
 
 エントリーポイントの流れ：
 
-1. `REPO` があれば `git clone --depth 1` する
-2. `tasks/$TASK/prompt.md` と `INPUT` からプロンプトを組み立てる
-3. `claude -p` を `--output-format json`、`--max-turns`、`--max-budget-usd` 付きで実行する。`tasks/$TASK/settings.json` があれば `--settings` で渡す
-4. 結果の JSON を出力する
-5. `SLACK_BOT_TOKEN` と `SLACK_CHANNEL` があれば、結果（失敗時は失敗の通知）を Slack に投稿する
-6. `is_error` が `false` でなければ 0 以外で終了する
+1. `GITHUB_TOKEN` をシェルの変数に移し、環境変数から消す
+2. `REPO` があれば `/workspace/repo` に `git clone --depth 1` する
+3. `tasks/$TASK/prompt.md` と `INPUT` からプロンプトを組み立てる。`ISSUE` があれば、イシューのタイトルと本文を足す
+4. `claude -p` を `--output-format json`、`--max-turns`、`--max-budget-usd` 付きで実行する。`tasks/$TASK/settings.json` があれば `--settings` で渡す
+5. 結果の JSON を出力する
+6. `REPO` があり、ファイルが変更されていれば、ブランチに commit して push し、プルリクエストを作る
+7. `SLACK_BOT_TOKEN` と `SLACK_CHANNEL` があれば、結果（失敗時は失敗の通知）を Slack に投稿する
+8. `is_error` が `false` でなければ 0 以外で終了する
+
+プルリクエストは、エージェントの報告から作る。1 行目がコミットメッセージとタイトル、2 行目以降が本文になる。ブランチは、イシューがあれば `feature/<番号>`、なければ `agent/<日時>`。
+
+イシューは、作成者がリポジトリの関係者（`OWNER`、`MEMBER`、`COLLABORATOR`）のときだけ読み込む。それ以外は失敗として終了する。
 
 ### タスク
 
@@ -84,6 +95,7 @@ Claude Code を入れた Docker イメージ。入力は環境変数で受け取
 |---|---|
 | `prompt.md` | エージェントへの指示 |
 | `settings.json` | Claude Code の設定（任意）。権限やモデルをタスクごとに変える |
+| `task.json` | 実行の上限（任意）。`maxTurns`、`maxBudgetUsd` |
 
 `settings.json` の許可リストは、共通の設定（`runner/claude/settings.json`）に追加される。
 
@@ -91,12 +103,15 @@ Claude Code を入れた Docker イメージ。入力は環境変数で受け取
 
 `-p` では確認ダイアログに答えられないので、許可する操作を先に決めておく。
 
-| タスクの種類 | 設定 |
-|---|---|
-| 調査・レポート、定期作業 | `dontAsk`（共通の設定の既定）と許可リスト。リストにない操作は拒否される。`date` のような読み取りだけのコマンドは、リストになくても実行される |
-| リポジトリでの開発 | タスクの `settings.json` で `bypassPermissions` にする。任意のコマンドを実行できる |
+共通の設定は `dontAsk` で、許可リストにない操作は拒否される。
 
-`bypassPermissions` は root では実行を拒否されるので、イメージは非 root ユーザーで動かす。このモードで被害の範囲を決めるのは、コンテナに渡した認証情報とネットワークになる。
+| 対象 | 設定 |
+|---|---|
+| 共通 | `Read`、`Glob`、`Grep` を許可。`Bash` と `/proc` の読み取りを拒否 |
+| 調査（`research`） | `WebSearch`、`WebFetch` を追加 |
+| 開発（`dev`） | `/workspace/repo` 内の `Edit`、`Write` を追加 |
+
+`Bash` を拒否しているのは、コマンドを実行できると、環境変数にある認証情報を読み出して外へ送れるため。開発タスクのエージェントはファイルを編集するだけで、テストやビルドは実行しない。clone、commit、push、プルリクエストの作成はエントリーポイントが行うので、エージェントは GitHub のトークンに触れない。
 
 ### 設定ファイル
 
@@ -117,9 +132,11 @@ Secret Manager の 1 つのシークレット（`agent-runner-env-file`、`.env`
 | Slack の署名検証 | gateway | `SLACK_SIGNING_SECRET` |
 | 依頼できるユーザー | gateway | `SLACK_ALLOWED_USERS`（Slack のユーザー ID。複数は `:` で区切る） |
 | Slack への投稿 | gateway / runner | `SLACK_BOT_TOKEN`（`chat:write`、`reactions:write`） |
-| GitHub の操作 | runner | GitHub App。実行のたびに短命のトークンを発行し、対象リポジトリだけに絞る |
+| GitHub の操作 | gateway | GitHub App（`GITHUB_APP_ID`、`GITHUB_APP_PRIVATE_KEY`）。秘密鍵は PEM を base64 にした 1 行で持つ |
 
-gateway と runner は同じシークレットを使うので、どちらも全部の値を環境変数として持つ。
+GitHub App の秘密鍵は gateway だけが持つ。gateway は実行のたびに、対象のリポジトリ 1 つに絞った 1 時間有効のトークン（`contents: write`、`pull_requests: write`、`issues: read`）を発行し、`GITHUB_TOKEN` として runner に渡す。App をインストールしていないリポジトリは指定できない。
+
+gateway は全部の値を環境変数として持つ。runner には、デプロイ時に Claude と Slack の投稿に使う値だけを設定する。
 
 | サービスアカウント | 権限 |
 |---|---|
@@ -152,7 +169,9 @@ Claude Code はバージョンを固定して入れ、`DISABLE_AUTOUPDATER=1` �
 
 - `--max-turns`、`--max-budget-usd`、ジョブのタイムアウトで 1 回の実行に上限を設ける
 - エージェントに渡す権限は最小限にする。main への直接 push はブランチ保護で防ぐ
-- Slack の本文はそのままプロンプトに入るので、依頼できるユーザーとチャンネルを gateway で制限する
+- Slack の本文はそのままプロンプトに入るので、依頼できるユーザーを gateway で制限する
+- イシューの本文もプロンプトに入るので、リポジトリの関係者が作成したものだけを読み込む
+- GitHub App は、エージェントに触らせてよいリポジトリだけにインストールする
 - 結果の JSON（`total_cost_usd`、`num_turns` を含む）を Cloud Logging に残す
 
 ## ディレクトリ構成
@@ -173,15 +192,15 @@ agent-runner/
 
 ## 次のステップ
 
-1. Cloud Scheduler から定期実行する
-2. GitHub App を作り、開発タスク（PR 作成）を動かす
-3. GitHub Webhook を gateway で受ける
+1. 開発タスクでテストやビルドを実行できるようにする（認証情報をエージェントから隔離したうえで）
+2. GitHub Webhook を gateway で受ける
 
 ## 参考
 
 - [Cloud Run pricing](https://cloud.google.com/run/pricing)
 - [Cloud Run：ジョブの実行](https://docs.cloud.google.com/run/docs/execute/jobs)
 - [Slack Events API](https://docs.slack.dev/apis/events-api/)
+- [GitHub App のインストールアクセストークン](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
 - [Claude Code：ヘッドレス実行](https://code.claude.com/docs/en/headless.md)
 - [Claude Code：権限モード](https://code.claude.com/docs/en/permission-modes.md)
 - [Agent SDK：ホスティング](https://code.claude.com/docs/en/agent-sdk/hosting.md)

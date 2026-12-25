@@ -16,10 +16,17 @@ const config: Config = {
   jobName: "job",
   tasks: new Set(["hello", "research"]),
   defaultTask: "research",
+  githubApp: undefined,
   port: 8080,
 };
 
-function setup(options: { runJobFails?: boolean; addReactionFails?: boolean } = {}) {
+function setup(
+  options: {
+    runJobFails?: boolean;
+    addReactionFails?: boolean;
+    github?: "ok" | "fails";
+  } = {},
+) {
   const runs: Record<string, string>[] = [];
   const messages: { channel: string; threadTs: string; text: string }[] = [];
   const reactions: { channel: string; timestamp: string; name: string }[] = [];
@@ -31,6 +38,16 @@ function setup(options: { runJobFails?: boolean; addReactionFails?: boolean } = 
       }
       runs.push(env);
     },
+    ...(options.github
+      ? {
+          createRepoToken: async (repo: string) => {
+            if (options.github === "fails") {
+              throw new Error("failed");
+            }
+            return `token-for-${repo}`;
+          },
+        }
+      : {}),
     postMessage: async (channel, threadTs, text) => {
       messages.push({ channel, threadTs, text });
     },
@@ -230,4 +247,73 @@ test("returns 404 for other paths", async () => {
   const response = await handle(signed(mention(), { path: "/" }));
 
   assert.equal(response.status, 404);
+});
+
+test("passes the repository, the issue and a token to the job", async () => {
+  const { handle, runs } = setup({ github: "ok" });
+
+  await handle(signed(mention({ text: "<@U_BOT> hello owner/repo #12 fix it" })));
+
+  assert.deepEqual(runs, [
+    {
+      TASK: "hello",
+      INPUT: "#12 fix it",
+      SLACK_CHANNEL: "C1",
+      SLACK_THREAD_TS: "100.1",
+      GITHUB_TOKEN: "token-for-owner/repo",
+      REPO: "owner/repo",
+      ISSUE: "12",
+    },
+  ]);
+});
+
+test("reads the repository and the issue from an issue link", async () => {
+  const { handle, runs } = setup({ github: "ok" });
+
+  await handle(
+    signed(mention({ text: "<@U_BOT> hello <https://github.com/owner/my.repo/issues/7> please" })),
+  );
+
+  assert.equal(runs[0]?.["REPO"], "owner/my.repo");
+  assert.equal(runs[0]?.["ISSUE"], "7");
+  assert.equal(runs[0]?.["INPUT"], "please");
+});
+
+test("uses the default task when only a repository is given", async () => {
+  const { handle, runs } = setup({ github: "ok" });
+
+  await handle(signed(mention({ text: "<@U_BOT> owner/repo what does this do" })));
+
+  assert.equal(runs[0]?.["TASK"], "research");
+  assert.equal(runs[0]?.["REPO"], "owner/repo");
+  assert.equal(runs[0]?.["ISSUE"], undefined);
+  assert.equal(runs[0]?.["INPUT"], "what does this do");
+});
+
+test("does not treat ordinary text with a slash as a repository", async () => {
+  const { handle, runs } = setup({ github: "ok" });
+
+  await handle(signed(mention({ text: "<@U_BOT> hello 料金/無料枠 を調べて" })));
+
+  assert.equal(runs[0]?.["REPO"], undefined);
+  assert.equal(runs[0]?.["INPUT"], "料金/無料枠 を調べて");
+});
+
+test("does not run when the github app is not configured", async () => {
+  const { handle, runs, messages } = setup();
+
+  await handle(signed(mention({ text: "<@U_BOT> hello owner/repo" })));
+
+  assert.equal(runs.length, 0);
+  assert.match(messages[0]?.text ?? "", /設定されていません/);
+});
+
+test("does not run when a token cannot be issued for the repository", async () => {
+  const { handle, runs, messages, reactions } = setup({ github: "fails" });
+
+  await handle(signed(mention({ text: "<@U_BOT> hello owner/repo" })));
+
+  assert.equal(runs.length, 0);
+  assert.equal(reactions.length, 0);
+  assert.match(messages[0]?.text ?? "", /owner\/repo/);
 });

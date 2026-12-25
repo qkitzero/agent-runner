@@ -28,23 +28,51 @@ export function verifySignature(
 export type Mention = {
   task: string;
   input: string;
+  repo?: string;
+  issue?: string;
 };
+
+const NAME = "[A-Za-z0-9][A-Za-z0-9_.-]*";
+const REPO = new RegExp(
+  `^(?:https://github\\.com/)?(${NAME}/${NAME})(?:/(?:issues|pull)/(\\d+))?/?$`,
+);
+
+function splitFirst(text: string): [string, string] {
+  const match = /^(\S+)\s*([\s\S]*)$/.exec(text);
+  return [match?.[1] ?? "", (match?.[2] ?? "").trim()];
+}
 
 export function parseMention(text: string, tasks: Set<string>, defaultTask: string): Mention {
   const cleaned = text
     .replace(/<@[^>]+>/g, " ")
+    .replace(/<(https?:\/\/[^|>]+)(?:\|[^>]*)?>/g, "$1")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&")
     .trim();
 
-  const match = /^(\S+)\s*([\s\S]*)$/.exec(cleaned);
+  const [first, rest] = splitFirst(cleaned);
+  const mention: Mention = tasks.has(first)
+    ? { task: first, input: rest }
+    : { task: defaultTask, input: cleaned };
 
-  if (match && match[1] !== undefined && tasks.has(match[1])) {
-    return { task: match[1], input: (match[2] ?? "").trim() };
+  const [target, remainder] = splitFirst(mention.input);
+  const match = REPO.exec(target);
+
+  if (!match || match[1] === undefined) {
+    return mention;
   }
 
-  return { task: defaultTask, input: cleaned };
+  mention.repo = match[1].replace(/\.git$/, "");
+  mention.input = remainder;
+
+  const issue = match[2] ?? /^#(\d+)(?!\S)/.exec(remainder)?.[1];
+
+  if (issue !== undefined) {
+    mention.issue = issue;
+  }
+
+  return mention;
 }
 
 async function call(token: string, method: string, body: unknown): Promise<void> {

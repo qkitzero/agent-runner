@@ -39,7 +39,7 @@ steps:
           --task-timeout=30m \
           --memory=2Gi \
           --cpu=1 \
-          --set-env-vars=TASK=hello,$$(cat .env | xargs | sed 's/ /,/g')
+          --set-env-vars=TASK=hello,$$(grep -E '^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|SLACK_BOT_TOKEN|SLACK_CHANNEL)=' .env | xargs | sed 's/ /,/g')
 
   - name: gcr.io/cloud-builders/docker
     args:

@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "allow": ["Edit(//workspace/repo/**)", "Write(//workspace/repo/**)"]
+  }
+}
