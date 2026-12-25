@@ -15,6 +15,7 @@ export type GatewayResponse = {
 
 export type Deps = {
   runJob(env: Record<string, string>): Promise<void>;
+  createRepoToken?(repo: string): Promise<string>;
   postMessage(channel: string, threadTs: string, text: string): Promise<void>;
   addReaction(channel: string, timestamp: string, name: string): Promise<void>;
   now(): number;
@@ -64,15 +65,46 @@ export function createHandler(config: Config, deps: Deps) {
       return;
     }
 
-    const { task, input } = parseMention(event.text ?? "", config.tasks, config.defaultTask);
+    const { task, input, repo, issue } = parseMention(
+      event.text ?? "",
+      config.tasks,
+      config.defaultTask,
+    );
+
+    const env: Record<string, string> = {
+      TASK: task,
+      INPUT: input,
+      SLACK_CHANNEL: channel,
+      SLACK_THREAD_TS: threadTs,
+    };
+
+    if (repo !== undefined) {
+      if (!deps.createRepoToken) {
+        await reply(channel, threadTs, "GitHub App が設定されていません。");
+        return;
+      }
+
+      try {
+        env["GITHUB_TOKEN"] = await deps.createRepoToken(repo);
+      } catch (error) {
+        deps.log(String(error));
+        await reply(
+          channel,
+          threadTs,
+          `リポジトリ \`${repo}\` を利用できません。GitHub App がインストールされているか確認してください。`,
+        );
+        return;
+      }
+
+      env["REPO"] = repo;
+
+      if (issue !== undefined) {
+        env["ISSUE"] = issue;
+      }
+    }
 
     try {
-      await deps.runJob({
-        TASK: task,
-        INPUT: input,
-        SLACK_CHANNEL: channel,
-        SLACK_THREAD_TS: threadTs,
-      });
+      await deps.runJob(env);
     } catch (error) {
       deps.log(String(error));
       await reply(channel, threadTs, "起動に失敗しました。");
