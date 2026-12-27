@@ -29,12 +29,11 @@ export type Mention = {
   task: string;
   input: string;
   repo?: string;
-  issue?: string;
 };
 
 const NAME = "[A-Za-z0-9][A-Za-z0-9_.-]*";
 const REPO = new RegExp(
-  `^(?:https://github\\.com/)?(${NAME}/${NAME})(?:/(?:issues|pull)/(\\d+))?/?$`,
+  `^(?:https://github\\.com/)?(${NAME}/${NAME})(?:/(?:issues|pull)/\\d+)?/?$`,
 );
 
 function splitFirst(text: string): [string, string] {
@@ -56,20 +55,10 @@ export function parseMention(text: string, tasks: Set<string>, defaultTask: stri
     ? { task: first, input: rest }
     : { task: defaultTask, input: cleaned };
 
-  const [target, remainder] = splitFirst(mention.input);
-  const match = REPO.exec(target);
+  const repo = REPO.exec(splitFirst(mention.input)[0])?.[1];
 
-  if (!match || match[1] === undefined) {
-    return mention;
-  }
-
-  mention.repo = match[1].replace(/\.git$/, "");
-  mention.input = remainder;
-
-  const issue = match[2] ?? /^#(\d+)(?!\S)/.exec(remainder)?.[1];
-
-  if (issue !== undefined) {
-    mention.issue = issue;
+  if (repo !== undefined) {
+    mention.repo = repo.replace(/\.git$/, "");
   }
 
   return mention;

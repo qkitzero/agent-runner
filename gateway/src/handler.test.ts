@@ -249,7 +249,7 @@ test("returns 404 for other paths", async () => {
   assert.equal(response.status, 404);
 });
 
-test("passes the repository, the issue and a token to the job", async () => {
+test("passes the repository and a token to the job", async () => {
   const { handle, runs } = setup({ github: "ok" });
 
   await handle(signed(mention({ text: "<@U_BOT> hello owner/repo #12 fix it" })));
@@ -257,17 +257,16 @@ test("passes the repository, the issue and a token to the job", async () => {
   assert.deepEqual(runs, [
     {
       TASK: "hello",
-      INPUT: "#12 fix it",
+      INPUT: "owner/repo #12 fix it",
       SLACK_CHANNEL: "C1",
       SLACK_THREAD_TS: "100.1",
       GITHUB_TOKEN: "token-for-owner/repo",
       REPO: "owner/repo",
-      ISSUE: "12",
     },
   ]);
 });
 
-test("reads the repository and the issue from an issue link", async () => {
+test("reads the repository from an issue link", async () => {
   const { handle, runs } = setup({ github: "ok" });
 
   await handle(
@@ -275,8 +274,7 @@ test("reads the repository and the issue from an issue link", async () => {
   );
 
   assert.equal(runs[0]?.["REPO"], "owner/my.repo");
-  assert.equal(runs[0]?.["ISSUE"], "7");
-  assert.equal(runs[0]?.["INPUT"], "please");
+  assert.equal(runs[0]?.["INPUT"], "https://github.com/owner/my.repo/issues/7 please");
 });
 
 test("uses the default task when only a repository is given", async () => {
@@ -286,8 +284,7 @@ test("uses the default task when only a repository is given", async () => {
 
   assert.equal(runs[0]?.["TASK"], "research");
   assert.equal(runs[0]?.["REPO"], "owner/repo");
-  assert.equal(runs[0]?.["ISSUE"], undefined);
-  assert.equal(runs[0]?.["INPUT"], "what does this do");
+  assert.equal(runs[0]?.["INPUT"], "owner/repo what does this do");
 });
 
 test("does not treat ordinary text with a slash as a repository", async () => {

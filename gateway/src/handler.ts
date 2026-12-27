@@ -65,7 +65,7 @@ export function createHandler(config: Config, deps: Deps) {
       return;
     }
 
-    const { task, input, repo, issue } = parseMention(
+    const { task, input, repo } = parseMention(
       event.text ?? "",
       config.tasks,
       config.defaultTask,
@@ -97,10 +97,6 @@ export function createHandler(config: Config, deps: Deps) {
       }
 
       env["REPO"] = repo;
-
-      if (issue !== undefined) {
-        env["ISSUE"] = issue;
-      }
     }
 
     try {
