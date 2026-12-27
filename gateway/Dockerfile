@@ -7,7 +7,9 @@ RUN npm run build
 
 FROM node:24-alpine
 WORKDIR /usr/src/app
-COPY --from=builder /usr/src/app/package.json ./
+ENV NODE_ENV=production
+COPY gateway/package*.json ./
+RUN npm ci --omit=dev
 COPY --from=builder /usr/src/app/dist ./dist
 COPY tasks/ /app/tasks/
 USER node
