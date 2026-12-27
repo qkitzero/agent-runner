@@ -45,10 +45,29 @@ if [[ ! -f "$TASK_DIR/prompt.md" ]]; then
   exit 2
 fi
 
+if [[ -n "${REPO:-}" ]]; then
+  if [[ ! "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+    echo "invalid repository: $REPO" >&2
+    exit 2
+  fi
+
+  if ! git clone --quiet "https://github.com/${REPO}.git" /workspace/repo; then
+    notify "タスク \`${TASK}\` が失敗しました"$'\n\n'"リポジトリ \`${REPO}\` をクローンできませんでした。"
+    exit 1
+  fi
+
+  cd /workspace/repo
+fi
+
 PROMPT="$(cat "$TASK_DIR/prompt.md")"
 
 if [[ -n "${INPUT:-}" ]]; then
   PROMPT+=$'\n\n## 依頼内容\n\n'"$INPUT"
+fi
+
+if [[ -f "$TASK_DIR/task.json" ]]; then
+  MAX_TURNS="${MAX_TURNS:-$(jq -r '.maxTurns // empty' "$TASK_DIR/task.json")}"
+  MAX_BUDGET_USD="${MAX_BUDGET_USD:-$(jq -r '.maxBudgetUsd // empty' "$TASK_DIR/task.json")}"
 fi
 
 ARGS=(
