@@ -1,4 +1,4 @@
-import { loadGithubApp, type GithubApp } from "./github.ts";
+import type { GithubApp } from "./github.ts";
 
 export type Config = {
   signingSecret: string;
@@ -39,7 +39,7 @@ function githubApp(env: Env): GithubApp | undefined {
     throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be set together");
   }
 
-  return loadGithubApp(appId, privateKey);
+  return { appId, privateKey: Buffer.from(privateKey, "base64").toString("utf8") };
 }
 
 export function loadConfig(env: Env, taskNames: string[]): Config {
