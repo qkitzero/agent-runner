@@ -1,3 +1,5 @@
+import { loadGithubApp, type GithubApp } from "./github.ts";
+
 export type Config = {
   signingSecret: string;
   botToken: string;
@@ -7,6 +9,7 @@ export type Config = {
   jobName: string;
   tasks: Set<string>;
   defaultTask: string;
+  githubApp: GithubApp | undefined;
   port: number;
 };
 
@@ -22,6 +25,21 @@ function required(env: Env, name: string): string {
 
 function list(value: string): Set<string> {
   return new Set(value.split(/[^A-Za-z0-9]+/).filter((item) => item !== ""));
+}
+
+function githubApp(env: Env): GithubApp | undefined {
+  const appId = env["GITHUB_APP_ID"];
+  const privateKey = env["GITHUB_APP_PRIVATE_KEY"];
+
+  if (!appId && !privateKey) {
+    return undefined;
+  }
+
+  if (!appId || !privateKey) {
+    throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be set together");
+  }
+
+  return loadGithubApp(appId, privateKey);
 }
 
 export function loadConfig(env: Env, taskNames: string[]): Config {
@@ -41,6 +59,7 @@ export function loadConfig(env: Env, taskNames: string[]): Config {
     jobName: required(env, "JOB_NAME"),
     tasks,
     defaultTask,
+    githubApp: githubApp(env),
     port: Number(env["PORT"] ?? "8080"),
   };
 }

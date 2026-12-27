@@ -4,6 +4,7 @@
 
 - Claude Code
 - Slack
+- GitHub App
 - TypeScript
 - Docker
 - Cloud Build
@@ -42,6 +43,7 @@ flowchart TD
     subgraph external[External]
         claude(Claude)
         slack(Slack)
+        github(GitHub)
     end
 
     build_agent_runner --> push_agent_runner --> agent_runner_image
@@ -56,4 +58,6 @@ flowchart TD
     slack --> agent_runner_gateway --> agent_runner
     agent_runner --> claude
     agent_runner --> slack
+    agent_runner_gateway --> github
+    agent_runner --> github
 ```

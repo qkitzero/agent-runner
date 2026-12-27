@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { loadConfig } from "./config.ts";
+import { createRepoToken } from "./github.ts";
 import { createHandler } from "./handler.ts";
 import { runJob } from "./job.ts";
 import { addReaction, postMessage } from "./slack.ts";
@@ -13,11 +14,15 @@ const taskNames = readdirSync(process.env["TASKS_DIR"] ?? "/app/tasks", { withFi
 
 const config = loadConfig(process.env, taskNames);
 
+const now = () => Math.floor(Date.now() / 1000);
+const { githubApp } = config;
+
 const handle = createHandler(config, {
   runJob: (env) => runJob(config, env),
+  ...(githubApp ? { createRepoToken: (repo: string) => createRepoToken(githubApp, repo, now()) } : {}),
   postMessage: (channel, threadTs, text) => postMessage(config.botToken, channel, threadTs, text),
   addReaction: (channel, timestamp, name) => addReaction(config.botToken, channel, timestamp, name),
-  now: () => Math.floor(Date.now() / 1000),
+  now,
   log: (message) => console.error(message),
 });
 
