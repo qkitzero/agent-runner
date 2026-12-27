@@ -31,11 +31,11 @@ Cloud Run ジョブは HTTP を受けられないので、Webhook は gateway �
 
 ### gateway（Cloud Run サービス）
 
-Webhook を受けて runner を起動するだけのサービス。TypeScript で書き、実行時の依存パッケージは持たない。
+Webhook を受けて runner を起動するだけのサービス。TypeScript で書く。Slack のイベントの受付（署名検証を含む）と API の呼び出しは Bolt（`@slack/bolt`）、GitHub App のトークン発行は `@octokit/auth-app` に任せる。
 
 Slack の Events API（`app_mention`）を `POST /slack/events` で受ける。
 
-1. 署名を検証する
+1. 署名を検証する（Bolt）
 2. Slack の再送（`x-slack-retry-num` ヘッダー付き）は無視する
 3. 許可したユーザー（`SLACK_ALLOWED_USERS`）からの依頼かを確認する
 4. メンションの本文からタスク、依頼文、リポジトリを決める
@@ -56,7 +56,7 @@ Slack の Events API（`app_mention`）を `POST /slack/events` で受ける。
 ```
 
 - Slack は 3 秒以内に 2xx を返さないと再送する。`jobs.run` はすぐ戻るので、応答の前に呼ぶ
-- 応答を返した後は CPU が割り当てられない。応答後に処理を続ける作りにはしない
+- 応答を返した後は CPU が割り当てられない。Bolt は `processBeforeResponse` を有効にして、処理が終わってから応答を返す
 
 ### runner（Cloud Run ジョブ）
 
@@ -194,6 +194,7 @@ agent-runner/
 - [Cloud Run pricing](https://cloud.google.com/run/pricing)
 - [Cloud Run：ジョブの実行](https://docs.cloud.google.com/run/docs/execute/jobs)
 - [Slack Events API](https://docs.slack.dev/apis/events-api/)
+- [Bolt for JavaScript](https://docs.slack.dev/tools/bolt-js/)
 - [GitHub App のインストールアクセストークン](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
 - [Claude Code：ヘッドレス実行](https://code.claude.com/docs/en/headless.md)
 - [Claude Code：権限モード](https://code.claude.com/docs/en/permission-modes.md)
